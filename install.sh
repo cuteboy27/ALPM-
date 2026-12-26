@@ -1,6 +1,16 @@
 #!/usr/bin/env bash
-# ALPM Panel one-command installer. Keep this filename exactly: install.sh
+# LPM Panel control center. Keep this filename exactly: install.sh
 set -Eeuo pipefail
+
+SERVICE="alpm"
+TARGET="${ALPM_INSTALL_DIR:-/opt/ALPM-Panel}"
+
+need_root(){
+  if [[ "$(id -u)" -ne 0 ]]; then echo "Run as root: sudo bash install.sh" >&2; exit 1; fi
+}
+
+install_panel(){
+
 
 REPO="https://github.com/cuteboy27/ALPM-.git"
 BRANCH="main"
@@ -110,3 +120,76 @@ printf '  Logs        : journalctl -u %s -f\n' "$SERVICE"
 printf '============================================================\n'
 printf 'Copy this URL and open it in your browser.\n'
 printf 'If it does not open, allow TCP port %s in your VPS/cloud firewall.\n\n' "$PORT"
+
+}
+
+uninstall_panel(){
+  need_root
+  systemctl stop "$SERVICE" 2>/dev/null || true
+  systemctl disable "$SERVICE" 2>/dev/null || true
+  rm -f "/etc/systemd/system/${SERVICE}.service"
+  systemctl daemon-reload
+  echo "Service removed. Panel files and database are preserved at: $TARGET"
+}
+
+restart_panel(){ need_root; systemctl restart "$SERVICE"; systemctl --no-pager --full status "$SERVICE" || true; }
+stop_panel(){ need_root; systemctl stop "$SERVICE"; echo "LPM Panel stopped."; }
+
+delete_panel(){
+  need_root
+  echo "WARNING: This permanently deletes $TARGET, including panel files and local database/uploads."
+  read -r -p "Type DELETE to confirm: " answer
+  [[ "$answer" == "DELETE" ]] || { echo "Cancelled."; return; }
+  systemctl stop "$SERVICE" 2>/dev/null || true
+  systemctl disable "$SERVICE" 2>/dev/null || true
+  rm -f "/etc/systemd/system/${SERVICE}.service"
+  systemctl daemon-reload
+  rm -rf -- "$TARGET"
+  echo "LPM Panel files deleted."
+}
+
+menu(){
+  need_root
+  # Install the full-screen menu helper on Debian/Ubuntu when available.
+  if ! command -v whiptail >/dev/null 2>&1 && command -v apt-get >/dev/null 2>&1; then
+    export DEBIAN_FRONTEND=noninteractive
+    apt-get update -y >/dev/null 2>&1 || true
+    apt-get install -y whiptail >/dev/null 2>&1 || true
+  fi
+  while true; do
+    choice=""
+    if command -v whiptail >/dev/null 2>&1; then
+      choice=$(whiptail --title "LPM PANEL CONTROL CENTER" --menu "Select an action" 20 72 8 \
+        INSTALL "Install / Update LPM Panel" \
+        UNINSTALL "Uninstall service (keep files)" \
+        RESTART "Restart panel" \
+        STOP "Stop panel" \
+        DELETE "Delete panel and all local data" \
+        EXIT "Exit" 3>&1 1>&2 2>&3) || choice=EXIT
+    else
+      echo
+      echo "=============================================================="
+      echo "                    LPM PANEL CONTROL CENTER"
+      echo "=============================================================="
+      echo "  1) Install / Update LPM Panel"
+      echo "  2) Uninstall service (keep files)"
+      echo "  3) Restart panel"
+      echo "  4) Stop panel"
+      echo "  5) Delete panel and all local data"
+      echo "  0) Exit"
+      read -r -p "Choose: " n
+      case "$n" in 1) choice=INSTALL;; 2) choice=UNINSTALL;; 3) choice=RESTART;; 4) choice=STOP;; 5) choice=DELETE;; *) choice=EXIT;; esac
+    fi
+    case "$choice" in
+      INSTALL) install_panel ;;
+      UNINSTALL) uninstall_panel ;;
+      RESTART) restart_panel ;;
+      STOP) stop_panel ;;
+      DELETE) delete_panel ;;
+      *) clear 2>/dev/null || true; exit 0 ;;
+    esac
+    if command -v whiptail >/dev/null 2>&1; then whiptail --msgbox "Action finished." 8 42 || true; else read -r -p "Press Enter to return to menu..." _; fi
+  done
+}
+
+menu
