@@ -26,7 +26,7 @@ command -v apt-get >/dev/null 2>&1 || die "This installer currently supports Deb
 export DEBIAN_FRONTEND=noninteractive
 log "Installing system dependencies..."
 apt-get update -y
-apt-get install -y ca-certificates curl git openssl build-essential python3 make g++
+apt-get install -y ca-certificates curl git openssl build-essential python3 make g++ unzip
 
 # NodeSource's nodejs package includes npm; do not install the conflicting 'npm' apt package separately.
 if ! command -v node >/dev/null 2>&1 || [[ "$(node -p 'Number(process.versions.node.split(".")[0])' 2>/dev/null || echo 0)" -lt 20 ]]; then
@@ -40,24 +40,55 @@ command -v npm >/dev/null 2>&1 || die "npm was not installed with Node.js."
 NODE_MAJOR="$(node -p 'Number(process.versions.node.split(".")[0])')"
 (( NODE_MAJOR >= 20 )) || die "Node.js 20+ required; found $(node -v)."
 
-if [[ -f "$PWD/package.json" ]]; then
+find_project() {
+  local base="$1" found=""
+  # Search common layouts first, then nested folders (but never node_modules).
+  for candidate in "$base" "$base/ALPM-Panel" "$base/LPM-Panel" "$base/panel" "$base/app"; do
+    if [[ -f "$candidate/package.json" && -f "$candidate/app.js" ]]; then
+      printf '%s' "$candidate"; return 0
+    fi
+  done
+  found="$(find "$base" -maxdepth 6 -type d \( -name node_modules -o -name .git \) -prune -o -type f -name package.json -print 2>/dev/null | while IFS= read -r pkg; do d="$(dirname "$pkg")"; [[ -f "$d/app.js" ]] && { printf '%s\n' "$d"; break; }; done)"
+  [[ -n "$found" ]] && { printf '%s' "$found"; return 0; }
+  return 1
+}
+
+PROJECT=""
+if [[ -f "$PWD/package.json" && -f "$PWD/app.js" ]]; then
   PROJECT="$PWD"
-elif [[ -f "$PWD/ALPM-Panel/package.json" ]]; then
-  PROJECT="$PWD/ALPM-Panel"
-elif [[ -f "$TARGET/package.json" ]]; then
-  PROJECT="$TARGET"
-else
+elif [[ -d "$TARGET" ]]; then
+  PROJECT="$(find_project "$TARGET" || true)"
+fi
+
+if [[ -z "$PROJECT" ]]; then
   if [[ -e "$TARGET" ]] && [[ -n "$(find "$TARGET" -mindepth 1 -maxdepth 1 -print -quit 2>/dev/null)" ]]; then
-    die "$TARGET already exists and is not an ALPM Panel install. Back it up or set ALPM_INSTALL_DIR to another empty path."
+    # A previous incomplete clone may be replaced; keep a backup instead of deleting it.
+    BACKUP="${TARGET}.backup.$(date +%Y%m%d%H%M%S)"
+    mv "$TARGET" "$BACKUP"
+    log "Moved incomplete previous download to $BACKUP"
   fi
   mkdir -p "$(dirname "$TARGET")"
   log "Downloading panel source from GitHub..."
   git clone --depth 1 --branch "$BRANCH" "$REPO" "$TARGET" || die "Could not clone GitHub repository. Confirm that the repository is public and branch '$BRANCH' exists."
-  if [[ -f "$TARGET/package.json" ]]; then PROJECT="$TARGET"
-  elif [[ -f "$TARGET/ALPM-Panel/package.json" ]]; then PROJECT="$TARGET/ALPM-Panel"
-  else die "package.json not found. Expected repository root/package.json or ALPM-Panel/package.json."; fi
+  PROJECT="$(find_project "$TARGET" || true)"
 fi
 
+# Some repositories publish the application as a ZIP instead of loose source files.
+if [[ -z "$PROJECT" ]]; then
+  ZIP_FILE="$(find "$TARGET" -maxdepth 4 -type f \( -iname '*.zip' -o -iname '*.ZIP' \) -print -quit 2>/dev/null || true)"
+  if [[ -n "$ZIP_FILE" ]]; then
+    EXTRACT_DIR="$TARGET/.installer-extracted"
+    mkdir -p "$EXTRACT_DIR"
+    unzip -oq "$ZIP_FILE" -d "$EXTRACT_DIR" || die "Could not extract source archive: $ZIP_FILE"
+    PROJECT="$(find_project "$EXTRACT_DIR" || true)"
+  fi
+fi
+
+[[ -n "$PROJECT" ]] || {
+  echo "[ALPM] Files found in downloaded repository:" >&2
+  find "$TARGET" -maxdepth 3 -type f -printf '  %P\n' 2>/dev/null | head -80 >&2 || true
+  die "Panel source not found. The GitHub main branch must contain package.json and app.js (or a ZIP containing them). Upload the complete LPM Panel source to the repository, then rerun install.sh."
+}
 [[ -f "$PROJECT/package.json" ]] || die "package.json not found in $PROJECT"
 [[ -f "$PROJECT/app.js" ]] || die "app.js not found in $PROJECT"
 cd "$PROJECT"
