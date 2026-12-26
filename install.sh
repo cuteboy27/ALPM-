@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# LPM Panel control center. Keep this filename exactly: install.sh
+# LPM Panel installer v2026.12.27.2 — keep filename exactly: install.sh
 set -Eeuo pipefail
 
 SERVICE="alpm"
@@ -61,11 +61,13 @@ elif [[ -d "$TARGET" ]]; then
 fi
 
 if [[ -z "$PROJECT" ]]; then
-  if [[ -e "$TARGET" ]] && [[ -n "$(find "$TARGET" -mindepth 1 -maxdepth 1 -print -quit 2>/dev/null)" ]]; then
-    # A previous incomplete clone may be replaced; keep a backup instead of deleting it.
+  # Never fail just because a previous failed attempt left /opt/ALPM-Panel behind.
+  # Preserve the directory under a timestamped backup; do not delete user data.
+  if [[ -e "$TARGET" ]]; then
     BACKUP="${TARGET}.backup.$(date +%Y%m%d%H%M%S)"
-    mv "$TARGET" "$BACKUP"
-    log "Moved incomplete previous download to $BACKUP"
+    [[ ! -e "$BACKUP" ]] || BACKUP="${BACKUP}.$$"
+    mv -- "$TARGET" "$BACKUP" || die "Cannot move existing directory $TARGET to backup $BACKUP. Check permissions and disk space."
+    log "Existing folder was not a valid panel source; safely backed it up to: $BACKUP"
   fi
   mkdir -p "$(dirname "$TARGET")"
   log "Downloading panel source from GitHub..."
@@ -75,7 +77,7 @@ fi
 
 # Some repositories publish the application as a ZIP instead of loose source files.
 if [[ -z "$PROJECT" ]]; then
-  ZIP_FILE="$(find "$TARGET" -maxdepth 4 -type f \( -iname '*.zip' -o -iname '*.ZIP' \) -print -quit 2>/dev/null || true)"
+  ZIP_FILE="$(find "$TARGET" -maxdepth 6 -type f \( -iname '*.zip' -o -iname '*.ZIP' \) -not -path '*/.git/*' -print -quit 2>/dev/null || true)"
   if [[ -n "$ZIP_FILE" ]]; then
     EXTRACT_DIR="$TARGET/.installer-extracted"
     mkdir -p "$EXTRACT_DIR"
